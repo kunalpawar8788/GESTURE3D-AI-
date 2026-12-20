@@ -257,8 +257,8 @@ const CONFIG = {
   throwFlightTime: 0.85,        // seconds for the fireball to reach the camera
   recoveryTime: 2.0,            // seconds for particles to reform after the explosion
   fireCooldown: 1.0,            // seconds before a new fireball can form
-  fireFormRatio: 2.9,           // palm distance / hand size below which fire can form
-  fireBreakRatio: 7.5,          // palm distance / hand size above which fire dissipates
+  fireFormRatio: 3.8,           // palm distance / hand size below which fire can form
+  fireBreakRatio: 10,          // palm distance / hand size above which fire dissipates
   pinchOn: 0.34, pinchOff: 0.5, // thumb-index distance / hand size (hysteresis)
   throwConfidence: 0.62,        // minimum confidence for a launch
   handLostGrace: 260,           // ms a hand may vanish before it is treated as gone
@@ -1256,8 +1256,11 @@ function setState(s) {
 
 function startFire(a, b) {
   const f = sim.fire;
-  f.active = true; f.form = 0; f.charge = 0; f.dissolve = 0;
-  f.pos.set((a.palmW.x + b.palmW.x) / 2, (a.palmW.y + b.palmW.y) / 2, 0.3);
+  f.active = true; f.form = 0; f.charge = 0; f.dissolve = 0; sim.preIgnite = 0;
+  if (a && b) f.pos.set((a.palmW.x + b.palmW.x) / 2, (a.palmW.y + b.palmW.y) / 2, 0.3);
+  else if (a) f.pos.set(a.palmW.x, a.palmW.y + 0.3, 0.3);
+  else f.pos.set(sim.sph.pos.x, sim.sph.pos.y, 0.3);
+  f.size = Math.max(f.size, 0.35); f.targetSize = Math.max(f.targetSize, 0.4);
   f.target.copy(f.pos);
   setState(ST.GEN);
 }
@@ -1314,7 +1317,7 @@ function updateStateMachine(dt, nowMs) {
       const [a, b] = hands;
       f.target.set((a.palmW.x + b.palmW.x) / 2, (a.palmW.y + b.palmW.y) / 2, 0.3);
       const D = a.palmW.distanceTo(b.palmW);
-      f.targetSize = clamp(D * 0.22, 0.2, 0.62);
+      f.targetSize = clamp(D * 0.28, 0.3, 0.75);
       const ratio = Math.hypot(a.px - b.px, a.py - b.py) / ((a.scale + b.scale) / 2);
       sim.farT = ratio > CONFIG.fireBreakRatio ? sim.farT + dt : 0;
       sim.lostT = 0;
@@ -1326,7 +1329,7 @@ function updateStateMachine(dt, nowMs) {
       sim.lostT += dt;
     }
     const anyPinch = hands.some((h) => h.pinch);
-    const lostLimit = state === ST.READY ? 2.5 : 1.2;
+    const lostLimit = state === ST.READY ? 3.0 : 2.0;
     if (sim.farT > 0.7 || sim.lostT > lostLimit) {
       // before dissipating a READY fireball, check whether the hand left the frame mid-throw
       if (state === ST.READY && stateT > 0.25) {
@@ -1357,18 +1360,25 @@ function updateStateMachine(dt, nowMs) {
   }
 
   // --- no fire: hand-driven sphere states
-  if (n === 0) { sim.noHandT += dt; if (state !== ST.IDLE && sim.noHandT > 0.2) setState(ST.IDLE); sim.closeT = 0; return; }
+  if (n === 0) { sim.noHandT += dt; if (state !== ST.IDLE && sim.noHandT > 0.2) setState(ST.IDLE); sim.closeT = 0; sim.preIgnite = 0; return; }
   sim.noHandT = 0;
-  if (n === 1) { setState(ST.SINGLE); sim.closeT = 0; return; }
+  if (n === 1) {
+    // when palms touch, MediaPipe often merges/loses one hand: treat a recent close pair as ignition
+    if (sim.closeT > 0.12 && sim.time - (sim.lastCloseAt || -9) < 0.7 && sim.time > sim.cooldownUntil) { startFire(hands[0], null); sim.closeT = 0; return; }
+    setState(ST.SINGLE);
+    if (sim.time - (sim.lastCloseAt || -9) > 0.7) { sim.closeT = 0; sim.preIgnite = 0; }
+    return;
+  }
   setState(ST.TWO);
   const [a, b] = hands;
   const ratio = Math.hypot(a.px - b.px, a.py - b.py) / ((a.scale + b.scale) / 2);
   let dx = b.px - a.px, dy = -(b.py - a.py); const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
   const facing = (Math.abs(a.nx * dx + a.ny * dy) + Math.abs(b.nx * dx + b.ny * dy)) / 2;
   sim.facing = facing; sim.closeRatio = ratio;
+  sim.preIgnite = sim.time > sim.cooldownUntil ? sstep(CONFIG.fireFormRatio + 2.5, CONFIG.fireFormRatio, ratio) : 0;
   if (ratio < CONFIG.fireFormRatio && sim.time > sim.cooldownUntil) {
-    sim.closeT += dt;
-    const need = facing > 0.5 ? 0.3 : 0.9;   // palms facing each other trigger fastest
+    sim.closeT += dt; sim.lastCloseAt = sim.time;
+    const need = facing > 0.4 ? 0.2 : 0.45;   // palms facing each other trigger fastest
     if (sim.closeT > need) { startFire(a, b); sim.closeT = 0; }
   } else sim.closeT = Math.max(0, sim.closeT - dt * 2);
 }
@@ -1379,14 +1389,26 @@ function updateStateMachine(dt, nowMs) {
 const _rv = new THREE.Vector3();
 function randUnit(out) { const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u); return out.set(r * Math.cos(th), u, r * Math.sin(th)); }
 const acc = { flame: 0, spark: 0, smoke: 0 };
+function emitPreIgnite(dt, t) {
+  const p = sim.preIgnite || 0, hands = activeSlots();
+  if (p <= 0.01 || hands.length !== 2 || state !== ST.TWO) return;
+  const [a, b] = hands, mx = (a.palmW.x + b.palmW.x) / 2, my = (a.palmW.y + b.palmW.y) / 2;
+  acc.pre = (acc.pre || 0) + (40 + 260 * p) * quality.emit * dt;
+  while (acc.pre >= 1) { acc.pre--;
+    randUnit(_rv); const r = 0.05 + 0.25 * (1 - p);
+    if (Math.random() < 0.5) sparkFx.spawn(mx + _rv.x * r, my + _rv.y * r, 0.3 + _rv.z * r, _rv.x * 0.8, _rv.y * 0.8 + 0.6, _rv.z * 0.8, rand(0.3, 0.7), t);
+    else flameFx.spawn(mx + _rv.x * r * 0.6, my + _rv.y * r * 0.6, 0.3, _rv.x * 0.15, 0.35 + 0.4 * p, _rv.z * 0.15, rand(0.25, 0.55) * (0.5 + p), t);
+  }
+}
 function emitFire(dt, t) {
+  emitPreIgnite(dt, t);
   const f = sim.fire, q = quality.emit;
   const throwing = state === ST.THROW;
   const visible = (f.active || throwing) ? f.form : 0;
   if (visible <= 0.01) return;
   const R = f.size, c = f.charge;
-  const flameRate = throwing ? 1500 : (260 + 850 * c) * visible;
-  const sparkRate = throwing ? 260 : (22 + 150 * c) * visible;
+  const flameRate = throwing ? 1500 : (420 + 900 * c) * visible;
+  const sparkRate = throwing ? 260 : (45 + 170 * c) * visible;
   const smokeRate = throwing ? 70 : 16 * visible;
   acc.flame += flameRate * q * dt; acc.spark += sparkRate * q * dt; acc.smoke += smokeRate * q * dt;
   const back = throwing ? _w.subVectors(sim.proj.from, sim.proj.to).normalize() : null;
@@ -1594,7 +1616,7 @@ function updateInstructions() {
     }
     case ST.TWO: {
       const cool = sim.time < sim.cooldownUntil;
-      ui.setInstr('Bring both hands together to generate fire.', cool ? 'Recharging…' : 'Move apart to expand, together to compress. Palms facing each other.', 'Two hands'); break;
+      ui.setInstr('Bring both hands together to generate fire.', cool ? 'Recharging…' : (sim.preIgnite > 0.2 ? 'Closer… embers are forming.' : 'Move apart to expand, together to compress. Palms facing each other.'), 'Two hands'); break;
     }
     case ST.GEN: ui.setInstr('Pinch and hold to charge.', 'Thumb and index finger together. Pull hands apart to let the fire go out.', 'Fire'); break;
     case ST.CHARGE: ui.setInstr(f.charge >= CONFIG.launchThreshold ? 'Fully charged. Release the pinch.' : 'Hold the pinch…', `Charge ${Math.round(f.charge * 100)}% · launch at ${Math.round(CONFIG.launchThreshold * 100)}%`, 'Charging'); break;
@@ -1759,6 +1781,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'r') resetExperience();
   else if (e.key === 'b') $('btnBg').click();
   else if (e.key === 'm') $('btnSound').click();
+  else if (e.code === 'Space' && !sim.fire.active && [ST.IDLE, ST.SINGLE, ST.TWO].includes(state)) { e.preventDefault(); audio.init(); const h = activeSlots(); startFire(h[0] || null, h[1] || null); }
 });
 
 /* =====================================================================
