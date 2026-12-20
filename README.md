@@ -2,7 +2,7 @@
 
 *A new dimension of interaction.*
 
-A real-time, hand-controlled 3D particle and fire experience that runs in the browser. Shape a sphere of 3,000 glowing particles with your hands, conjure a fireball between your palms, charge it with a pinch, and throw it at the screen.
+A real-time, hand-controlled 3D particle and fire experience that runs in the browser. Shape a molten plasma orb with your hands, conjure a fireball between your palms, charge it with a pinch, and throw it at the screen.
 
 Everything lives in a single file, `index.html` (HTML, CSS and vanilla JavaScript). Three.js and MediaPipe Hand Landmarker load from CDNs. There's no build step.
 
@@ -49,7 +49,8 @@ At the top right you get the camera status, which hands are tracked with their c
 ## How it works
 
 - **Rendering:** Three.js `WebGLRenderer` with a transparent canvas over a dark gradient or the webcam video. `EffectComposer` runs a render pass, then a custom distortion/explosion shader pass, then `UnrealBloomPass`, then an ACES output pass.
-- **Particle sphere:** exactly 3,000 particles in a Fibonacci distribution. All motion is computed in a GLSL vertex shader: simplex-noise turbulence, differential swirl, hand attraction and repulsion, orbit around the fireball, explosion and reform. Each particle also draws 4 time-delayed ghost samples, which make up the trails.
+- **Molten plasma orb:** the centrepiece is a noise-displaced sphere with domain-warped lava and plasma shading, glowing veins and a flaring corona. It dents or bulges toward your hand, takes the finger-count colours, and melts into the fireball. The 3,000-particle system below still drives the simulation but is hidden.
+- **Particle sphere (hidden):** exactly 3,000 particles in a Fibonacci distribution. All motion is computed in a GLSL vertex shader: simplex-noise turbulence, differential swirl, hand attraction and repulsion, orbit around the fireball, explosion and reform. Each particle also draws 4 time-delayed ghost samples, which make up the trails.
 - **Fire:** a noise-displaced core, a procedural fbm flame billboard, a glow, and a shader charge ring. GPU particle emitters for flames, sparks, smoke and embers write only birth data on the CPU, through a ring buffer with partial buffer uploads.
 - **Extra fire FX:** plasma lightning arcs jump between the fireball and your fingertips while charging. A fire vortex spins around the core, your fingertips burn, and flames creep in from the screen edges as the charge builds.
 - **Explosion:** a full-screen procedural fire shader with a white-orange flash, an expanding fireball, a shockwave refraction ring, heat haze, chromatic aberration and late smoke. On top of that come ember/spark/smoke bursts, bloom and camera shake. The duration can be set in Settings.

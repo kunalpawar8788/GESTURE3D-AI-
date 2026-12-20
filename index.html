@@ -445,7 +445,7 @@ const FXShader = {
 const fxPass = new ShaderPass(FXShader);
 composer.addPass(fxPass);
 
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.55, 0.22);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.55, 0.32);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
@@ -592,7 +592,90 @@ const sphere = (() => {
   const core = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), coreM);
   core.frustumCulled = false; core.renderOrder = -1;
   sphereGroup.add(core);
-  return { pts, g, m, u, core, coreM, N, total };
+
+  // ---- Molten plasma orb (replaces the dotted globe as the visible centrepiece)
+  const orbU = {
+    uTime: { value: 0 }, uEnergy: { value: 0.2 }, uColA: { value: new THREE.Color() }, uColB: { value: new THREE.Color() },
+    uFire: { value: 0 }, uCompress: { value: 0 }, uBright: { value: 1 }, uAlpha: { value: 1 },
+    uHand: { value: new THREE.Vector3(99, 99, 99) }, uHandStr: { value: 0 }, uAttract: { value: 0 },
+  };
+  const orbM = new THREE.ShaderMaterial({
+    uniforms: orbU, transparent: true, depthWrite: false, depthTest: false, blending: THREE.NormalBlending, premultipliedAlpha: true,
+    vertexShader: /* glsl */`
+      uniform float uTime, uEnergy, uHandStr, uAttract; uniform vec3 uHand;
+      varying vec3 vPos; varying vec3 vN; varying vec3 vV;
+      ${GLSL_NOISE}
+      void main(){
+        vec3 n0 = normalize(position);
+        float t = uTime;
+        float d = fbm3(n0 * 1.5 + vec3(0.0, t * 0.28, t * 0.11)) * 0.55 + snoise(n0 * 4.2 - vec3(t * 0.7)) * 0.12;
+        float amp = 0.07 + uEnergy * 0.13;
+        vec3 hd = normalize(uHand + 1e-4);
+        float near = pow(max(dot(n0, hd), 0.0), 5.0) * uHandStr * smoothstep(3.5, 0.6, length(uHand));
+        float disp = d * amp + near * mix(-0.25, 0.45, uAttract);
+        vec3 p = n0 * (1.0 + disp);
+        vPos = n0 + vec3(0.0, 0.0, 0.0);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vN = normalize(normalMatrix * n0); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uEnergy, uFire, uCompress, uBright, uAlpha; uniform vec3 uColA, uColB;
+      varying vec3 vPos; varying vec3 vN; varying vec3 vV;
+      ${GLSL_NOISE}
+      ${GLSL_FIRE_RAMP}
+      void main(){
+        vec3 q = vPos * 1.45;
+        vec2 w = vec2(fbm3(q + vec3(0.0, uTime * 0.16, 0.0)), fbm3(q + vec3(5.2, 1.3, uTime * 0.13)));
+        float f = fbm3(q * 1.3 + vec3(w * 2.0, w.x) + vec3(0.0, -uTime * 0.32, 0.0));
+        float veins = pow(1.0 - abs(snoise(q * 2.4 + vec3(w * 2.4, 0.0) + uTime * 0.22)), 7.0);
+        float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
+        float heat = clamp(f * 0.75 + 0.5, 0.0, 1.0);
+        vec3 crust = mix(uColA * 0.015, uColA * 0.1, heat);
+        vec3 glow = mix(uColA, uColB, heat) * (0.12 + heat * 0.3);
+        vec3 col = mix(crust, glow, smoothstep(0.45, 0.85, heat));
+        col += mix(uColB, vec3(1.0), 0.3) * veins * (0.55 + uEnergy * 0.8);
+        col += mix(uColA, uColB, 0.5) * fres * (0.35 + uEnergy * 0.4);
+        vec3 fireCol = fireRamp(heat * 0.8 + veins * 0.4 + fres * 0.25 + 0.1) * 2.4;
+        col = mix(col, fireCol, uFire);
+        col *= 0.5 * uBright * (1.0 + uCompress * 0.9);
+        gl_FragColor = vec4(col * uAlpha, uAlpha);
+      }`,
+  });
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 40), orbM);
+  orb.frustumCulled = false; orb.renderOrder = 0;
+  sphereGroup.add(orb);
+
+  // corona: flares and plasma streamers around the orb
+  const coronaU = { uScale: { value: 4 }, uTime: { value: 0 }, uColA: { value: new THREE.Color() }, uColB: { value: new THREE.Color() }, uFire: { value: 0 }, uI: { value: 1 }, uEnergy: { value: 0.2 } };
+  const coronaM = new THREE.ShaderMaterial({
+    uniforms: coronaU, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true,
+    vertexShader: GLSL_BILLBOARD_VS,
+    fragmentShader: /* glsl */`
+      uniform float uTime, uFire, uI, uEnergy; uniform vec3 uColA, uColB; varying vec2 vUv;
+      ${GLSL_NOISE}
+      ${GLSL_FIRE_RAMP}
+      void main(){
+        vec2 p = (vUv - 0.5) * 2.0; float r = length(p);
+        float r0 = 0.455;
+        vec2 dir = p / max(r, 1e-4);
+        float n = fbm3(vec3(dir * 2.2, uTime * 0.35) + vec3(0.0, 0.0, r * 1.5 - uTime * 0.5));
+        float n2 = fbm3(vec3(dir * 6.0, uTime * 0.6 - r * 3.0));
+        float reach = 0.12 + 0.35 * smoothstep(-0.1, 0.6, n) * (0.6 + uEnergy) + 0.06 * n2;
+        float out_ = max(r - r0, 0.0);
+        float flare = pow(clamp(1.0 - out_ / reach, 0.0, 1.0), 2.2) * step(r0 * 0.92, r);
+        float halo = exp(-out_ * 9.0) * 0.3 + exp(-out_ * 3.0) * 0.05;
+        float a = (flare * (0.7 + 0.5 * n2) + halo) * smoothstep(1.0, 0.8, r) * uI;
+        vec3 col = mix(mix(uColA, uColB, flare), vec3(1.0), flare * 0.1) * 0.42;
+        col = mix(col, fireRamp(0.35 + flare * 0.7) * 2.0, uFire);
+        gl_FragColor = vec4(col * a, a * 0.4);
+      }`,
+  });
+  const corona = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), coronaM);
+  corona.frustumCulled = false; corona.renderOrder = 1;
+  sphereGroup.add(corona);
+  pts.visible = false;   // the dotted globe is no longer shown
+  return { pts, g, m, u, core, coreM, N, total, orb, orbU, corona, coronaU };
 })();
 
 /* =====================================================================
@@ -1658,8 +1741,19 @@ function updateVisuals(dt, nowMs) {
   u.uCompress.value = sph.compress;
   u.uBright.value = 1.0 + sph.compress * 0.6 + expanding * 0.25;
   sphere.coreM.uniforms.uScale.value = sph.radius * 2.4 * (1 - sph.fireMix * 0.7);
-  sphere.coreM.uniforms.uI.value = (0.16 + sph.compress * 0.9 + expanding * 0.1) * (1 - sph.fireMix) * (1 - sim.sphereExplode);
+  sphere.coreM.uniforms.uI.value = 0.25 * (0.16 + sph.compress * 0.9 + expanding * 0.1) * (1 - sph.fireMix) * (1 - sim.sphereExplode);
   sphere.coreM.uniforms.uCol.value.copy(sim.colA);
+  {
+    const ou = sphere.orbU, cu = sphere.coronaU, ex = sim.sphereExplode, fm = sph.fireMix;
+    const R = sph.radius * 0.82 * (1 - fm * 0.82) * (1 - ex * 0.97);
+    sphere.orb.scale.setScalar(Math.max(R, 0.001));
+    sphere.orb.visible = sphere.corona.visible = R > 0.01;
+    ou.uTime.value = t; ou.uEnergy.value = sph.energy; ou.uColA.value.copy(sim.colA); ou.uColB.value.copy(sim.colB);
+    ou.uFire.value = fm; ou.uCompress.value = sph.compress; ou.uBright.value = 1 + expanding * 0.3; ou.uAlpha.value = 1 - ex * 0.6;
+    ou.uHand.value.copy(u.uHand.value).divideScalar(Math.max(R, 0.2)); ou.uHandStr.value = u.uHandStr.value; ou.uAttract.value = u.uAttract.value;
+    cu.uScale.value = R * 4.4; cu.uTime.value = t; cu.uColA.value.copy(sim.colA); cu.uColB.value.copy(sim.colB); cu.uFire.value = fm; cu.uEnergy.value = sph.energy;
+    cu.uI.value = 1 - ex;
+  }
 
   // ---- fireball
   if (f.active) {
@@ -1748,7 +1842,7 @@ function updateInstructions() {
     case ST.IDLE: ui.setInstr('Move your hand to interact.', 'Raise one or both hands into view of the camera.', 'Idle'); break;
     case ST.SINGLE: {
       const h = activeSlots()[0];
-      ui.setInstr('Move your hand to guide the sphere.', `Twist your wrist to rotate · Pinch to attract · ${h ? h.fingers : 0} finger${h && h.fingers === 1 ? '' : 's'}: ${PALETTE_NAMES[sim.palette]}`, 'Single hand'); break;
+      ui.setInstr('Move your hand to guide the orb.', `Twist your wrist to rotate · Pinch to attract · ${h ? h.fingers : 0} finger${h && h.fingers === 1 ? '' : 's'}: ${PALETTE_NAMES[sim.palette]}`, 'Single hand'); break;
     }
     case ST.TWO: {
       const cool = sim.time < sim.cooldownUntil;
@@ -1759,7 +1853,7 @@ function updateInstructions() {
     case ST.READY: ui.setInstr('Throw forward to release.', `Push a hand quickly toward the screen · throw confidence ${Math.round(sim.throwConf * 100)}%`, 'Ready'); break;
     case ST.THROW: ui.setInstr('Incoming.', '', 'Launch'); break;
     case ST.IMPACT: ui.setInstr('Impact.', '', 'Impact'); break;
-    case ST.RECOVERY: ui.setInstr('Particles reforming…', 'Bring your hands together again to repeat.', 'Recovery'); break;
+    case ST.RECOVERY: ui.setInstr('The orb reforms…', 'Bring your hands together again to repeat.', 'Recovery'); break;
   }
 }
 function updateHud(fps) {
