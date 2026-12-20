@@ -31,6 +31,7 @@ The first start downloads about 8 MB: the MediaPipe WASM runtime and the hand mo
 | Show 1–5 fingers | Colour: blue, purple, cyan, orange, white-gold. |
 | Two hands | Move them apart to expand the sphere, or together to compress and brighten it. |
 | Bring both hands close together (palms facing is fastest) | Embers gather between your hands as they get closer. Hold them close for about half a second and a fireball ignites between your palms and follows them. |
+| **Spread all five fingers** (either hand) | Charges the fireball and blasts it at the screen automatically when the ring is full. This is the easiest way to blast. |
 | Pinch and hold (either hand) | Charges the fireball. The ring fills and the flames intensify. |
 | Release the pinch at ≥ 90% | The fireball is **ready**. Releasing below the threshold just returns to the normal fireball. |
 | Push a hand quickly toward the screen | Throws the fireball at the camera, which fills the screen with an explosion. Then the particles reform. |
@@ -38,7 +39,7 @@ The first start downloads about 8 MB: the MediaPipe WASM runtime and the hand mo
 Tips:
 - Keep your hands about 40–80 cm from the camera, in even light.
 - While the fireball is ready, the bottom-left text shows a live **throw confidence**. A short, fast push toward the lens (or out of frame, toward the lens) launches it. Slow drifts and sideways moves do not.
-- Keyboard: `Space` ignites a fireball right away (handy if tracking struggles), `F` fullscreen, `R` reset, `B` camera background, `M` mute.
+- Keyboard: `Space` ignites a fireball right away, `Enter` blasts it, `F` fullscreen, `R` reset, `B` camera background, `M` mute.
 
 ## Controls
 

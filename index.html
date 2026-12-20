@@ -1499,6 +1499,8 @@ function updateStateMachine(dt, nowMs) {
       sim.lostT += dt;
     }
     const anyPinch = hands.some((h) => h.pinch);
+    const anyOpen = hands.some((h) => h.fingers >= 5 && !h.pinch);   // all five fingers spread
+    sim.openT = anyOpen ? (sim.openT || 0) + dt : 0;
     const lostLimit = state === ST.READY ? 3.0 : 2.0;
     if (sim.farT > 0.7 || sim.lostT > lostLimit) {
       // before dissipating a READY fireball, check whether the hand left the frame mid-throw
@@ -1509,10 +1511,12 @@ function updateStateMachine(dt, nowMs) {
     }
     if (state === ST.GEN) {
       f.charge = Math.max(0, f.charge - dt * 0.35);
-      if (anyPinch && f.form > 0.6) setState(ST.CHARGE);
+      if ((anyPinch || (anyOpen && sim.openT > 0.25)) && f.form > 0.6) setState(ST.CHARGE);
     } else if (state === ST.CHARGE) {
       // brief tracking dropouts (<0.2 s) do not count as releasing the pinch
-      if (anyPinch) { f.charge = Math.min(1, f.charge + dt / CONFIG.chargeTime); sim.releaseT = 0; }
+      // open palm (all five fingers) charges too, and blasts automatically when full
+      if (anyOpen && !anyPinch && f.charge >= 1 && sim.openT > 0.3) { sim.proj.startSize = f.size; launchFire(0, 0); return; }
+      if (anyPinch || anyOpen) { f.charge = Math.min(1, f.charge + dt / (anyPinch ? CONFIG.chargeTime : CONFIG.chargeTime * 0.75)); sim.releaseT = 0; }
       else if ((sim.releaseT = (sim.releaseT || 0) + dt) > 0.2) setState(f.charge >= CONFIG.launchThreshold ? ST.READY : ST.GEN);
     } else if (state === ST.READY) {
       if (stateT > 0.25 && !anyPinch) {
@@ -1524,6 +1528,7 @@ function updateStateMachine(dt, nowMs) {
         sim.throwConf = Math.max(sim.throwConf, best.conf);
         if (best.conf >= CONFIG.throwConfidence && best.growth >= 0.12) { sim.proj.startSize = f.size; launchFire(best.dirX, best.dirY); return; }
       }
+      if (anyOpen && sim.openT > 0.35 && stateT > 0.25) { sim.proj.startSize = f.size; launchFire(0, 0); return; } // open palm = blast
       if (anyPinch && stateT > 0.6) setState(ST.CHARGE); // re-pinch keeps charge topped up
     }
     return;
@@ -1848,9 +1853,9 @@ function updateInstructions() {
       const cool = sim.time < sim.cooldownUntil;
       ui.setInstr('Bring both hands together to generate fire.', cool ? 'Recharging…' : (sim.preIgnite > 0.2 ? 'Closer… embers are forming.' : 'Move apart to expand, together to compress. Palms facing each other.'), 'Two hands'); break;
     }
-    case ST.GEN: ui.setInstr('Pinch and hold to charge.', 'Thumb and index finger together. Pull hands apart to let the fire go out.', 'Fire'); break;
-    case ST.CHARGE: ui.setInstr(f.charge >= CONFIG.launchThreshold ? 'Fully charged. Release the pinch.' : 'Hold the pinch…', `Charge ${Math.round(f.charge * 100)}% · launch at ${Math.round(CONFIG.launchThreshold * 100)}%`, 'Charging'); break;
-    case ST.READY: ui.setInstr('Throw forward to release.', `Push a hand quickly toward the screen · throw confidence ${Math.round(sim.throwConf * 100)}%`, 'Ready'); break;
+    case ST.GEN: ui.setInstr('Spread all five fingers to charge and blast.', 'Or pinch and hold to charge, then throw. Pull hands apart to let the fire go out.', 'Fire'); break;
+    case ST.CHARGE: ui.setInstr(f.charge >= CONFIG.launchThreshold ? (activeSlots().some((h) => h.pinch) ? 'Fully charged. Release the pinch.' : 'Blast!') : 'Keep holding…', `Charge ${Math.round(f.charge * 100)}% · launch at ${Math.round(CONFIG.launchThreshold * 100)}%`, 'Charging'); break;
+    case ST.READY: ui.setInstr('Open all five fingers or throw forward to blast.', `Push a hand quickly toward the screen · throw confidence ${Math.round(sim.throwConf * 100)}%`, 'Ready'); break;
     case ST.THROW: ui.setInstr('Incoming.', '', 'Launch'); break;
     case ST.IMPACT: ui.setInstr('Impact.', '', 'Impact'); break;
     case ST.RECOVERY: ui.setInstr('The orb reforms…', 'Bring your hands together again to repeat.', 'Recovery'); break;
@@ -2011,6 +2016,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'r') resetExperience();
   else if (e.key === 'b') $('btnBg').click();
   else if (e.key === 'm') $('btnSound').click();
+  else if (e.key === 'Enter' && sim.fire.active && [ST.GEN, ST.CHARGE, ST.READY].includes(state)) { e.preventDefault(); sim.fire.charge = 1; sim.proj.startSize = sim.fire.size; launchFire(0, 0); }
   else if (e.code === 'Space' && !sim.fire.active && [ST.IDLE, ST.SINGLE, ST.TWO].includes(state)) { e.preventDefault(); audio.init(); const h = activeSlots(); startFire(h[0] || null, h[1] || null); }
 });
 
